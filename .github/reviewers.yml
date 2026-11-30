@@ -1,0 +1,10 @@
+# Reviewers automatically requested once a pull request is ready for review.
+# The PR author is always excluded automatically at runtime.
+#
+# Note: GitHub only allows requesting reviewers who have repository access.
+# Add Kevin's GitHub handle below once he is added as a collaborator on WSPNest/wspnest.
+reviewers:
+  - atharva-naik  # Atharva Naik
+  - deadsmash07   # Arnav Raj
+  - vgtomahawk    # Varun Gangal
+  - nightingal3   # Emmy Liu

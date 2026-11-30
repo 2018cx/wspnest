@@ -1,0 +1,88 @@
+name: Auto-Assign Reviewers
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  assign-reviewers:
+    name: Request Reviewers on Ready PR
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.draft == false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Request configured collaborator reviewers
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const pr = context.payload.pull_request;
+            const author = (pr.user && pr.user.login || '').toLowerCase();
+
+            // Parse reviewers list from .github/reviewers.yml
+            const raw = fs.readFileSync('.github/reviewers.yml', 'utf8');
+            const configured = [];
+            for (const line of raw.split('\n')) {
+              const stripped = line.replace(/#.*$/, '').trim();
+              const match = stripped.match(/^-\s+([A-Za-z0-9-]+)$/);
+              if (match) configured.push(match[1]);
+            }
+
+            // Skip anyone already requested or who has already reviewed
+            const alreadyRequested = new Set(
+              (pr.requested_reviewers || []).map(u => u.login.toLowerCase())
+            );
+            const { data: reviews } = await github.rest.pulls.listReviews({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+            for (const rev of reviews) {
+              if (rev.user && rev.user.login) {
+                alreadyRequested.add(rev.user.login.toLowerCase());
+              }
+            }
+
+            // Verify repository access so non-collaborators never cause a 422 failure
+            let allowedLogins = null;
+            try {
+              const { data: collabs } = await github.rest.repos.listCollaborators({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 100,
+              });
+              allowedLogins = new Set(collabs.map(c => c.login.toLowerCase()));
+            } catch (err) {
+              core.info(`Could not list collaborators (${err.status || err.message}); proceeding with configured list.`);
+            }
+
+            const toRequest = configured.filter(login => {
+              const low = login.toLowerCase();
+              if (low === author) return false;
+              if (alreadyRequested.has(low)) return false;
+              if (allowedLogins && !allowedLogins.has(low)) {
+                core.warning(`Skipping ${login}: not currently a repository collaborator.`);
+                return false;
+              }
+              return true;
+            });
+
+            if (toRequest.length === 0) {
+              core.info('No new reviewers to request.');
+              return;
+            }
+
+            await github.rest.pulls.requestReviewers({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              reviewers: toRequest,
+            });
+            core.info(`Requested reviewers: ${toRequest.join(', ')}`);
