@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_reviewers_config_valid():
     cfg = yaml.safe_load((ROOT / ".github" / "reviewers.yml").read_text(encoding="utf-8"))
     assert isinstance(cfg, dict) and isinstance(cfg.get("reviewers"), list)
+    assert cfg.get("max_reviewers") == 2
     reviewers = cfg["reviewers"]
     assert set(reviewers) == {"atharva-naik", "deadsmash07", "vgtomahawk", "nightingal3"}
     assert len(reviewers) == len(set(reviewers))
@@ -26,6 +27,7 @@ def test_auto_assign_workflow_valid():
     # Must only check out the trusted base ref, never PR head code
     checkout_step = job["steps"][0]
     assert "base.ref" in str(checkout_step.get("with", {}).get("ref", ""))
-    # Must not filter via repos.listCollaborators (empty under default GITHUB_TOKEN)
+    # Must enforce max_reviewers cap and not filter via repos.listCollaborators
     script_text = str(job["steps"][1].get("with", {}).get("script", ""))
     assert "listCollaborators" not in script_text
+    assert "max_reviewers" in script_text and "maxReviewers" in script_text

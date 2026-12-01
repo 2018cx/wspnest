@@ -1,6 +1,7 @@
-# Reviewers automatically requested once a pull request is ready for review.
-# The PR author is always excluded automatically at runtime.
-#
+# Maximum number of reviewers automatically requested per PR (merge requires 1 approval).
+max_reviewers: 2
+
+# Reviewer pool rotated deterministically per PR (PR author is always excluded).
 # Note: GitHub only allows requesting reviewers who have repository access.
 # Add Kevin's GitHub handle below once he is added as a collaborator on WSPNest/wspnest.
 reviewers:

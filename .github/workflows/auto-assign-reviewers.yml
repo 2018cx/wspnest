@@ -28,19 +28,31 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.ref || github.ref_name }}
 
-      - name: Request configured collaborator reviewers
+      - name: Request up to max_reviewers via round-robin
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
 
-            // Parse reviewers list from trusted base branch's .github/reviewers.yml
+            // Parse max_reviewers and reviewers list from trusted base branch's .github/reviewers.yml
             const raw = fs.readFileSync('.github/reviewers.yml', 'utf8');
+            let maxReviewers = 2;
             const configured = [];
             for (const line of raw.split('\n')) {
               const stripped = line.replace(/#.*$/, '').trim();
-              const match = stripped.match(/^-\s+([A-Za-z0-9-]+)$/);
-              if (match) configured.push(match[1]);
+              const maxMatch = stripped.match(/^max_reviewers\s*:\s*(\d+)$/);
+              if (maxMatch) {
+                maxReviewers = Number(maxMatch[1]);
+                continue;
+              }
+              const itemMatch = stripped.match(/^-\s+([A-Za-z0-9-]+)$/);
+              if (itemMatch) configured.push(itemMatch[1]);
+            }
+
+            function rotate(list, offset) {
+              if (list.length === 0) return [];
+              const start = ((offset % list.length) + list.length) % list.length;
+              return list.slice(start).concat(list.slice(0, start));
             }
 
             async function assignForPr(pr) {
@@ -49,7 +61,7 @@ jobs:
                 return;
               }
               const author = (pr.user && pr.user.login || '').toLowerCase();
-              const alreadyRequested = new Set(
+              const existing = new Set(
                 (pr.requested_reviewers || []).map(u => u.login.toLowerCase())
               );
               const { data: reviews } = await github.rest.pulls.listReviews({
@@ -60,17 +72,26 @@ jobs:
               });
               for (const rev of reviews) {
                 if (rev.user && rev.user.login) {
-                  alreadyRequested.add(rev.user.login.toLowerCase());
+                  const login = rev.user.login.toLowerCase();
+                  if (login !== author) existing.add(login);
                 }
               }
 
-              const toRequest = configured.filter(login => {
-                const low = login.toLowerCase();
-                return low !== author && !alreadyRequested.has(low);
-              });
+              const needed = Math.max(0, maxReviewers - existing.size);
+              if (needed === 0) {
+                core.info(`PR #${pr.number}: already has ${existing.size} reviewer(s) (cap ${maxReviewers}).`);
+                return;
+              }
 
-              if (toRequest.length === 0) {
-                core.info(`PR #${pr.number}: no new reviewers to request.`);
+              const eligible = configured.filter(login => {
+                const low = login.toLowerCase();
+                return low !== author && !existing.has(low);
+              });
+              const candidates = rotate(eligible, pr.number);
+              const selected = candidates.slice(0, needed);
+
+              if (selected.length === 0) {
+                core.info(`PR #${pr.number}: no eligible reviewers available.`);
                 return;
               }
 
@@ -79,14 +100,15 @@ jobs:
                   owner: context.repo.owner,
                   repo: context.repo.repo,
                   pull_number: pr.number,
-                  reviewers: toRequest,
+                  reviewers: selected,
                 });
-                core.info(`PR #${pr.number}: requested reviewers: ${toRequest.join(', ')}`);
+                core.info(`PR #${pr.number}: requested reviewers (cap ${maxReviewers}): ${selected.join(', ')}`);
               } catch (err) {
-                // If one configured user lacks repo access (422), request the rest individually.
+                // If one handle lacks repo access (422), try candidates one-by-one until `needed` are assigned.
                 core.warning(`PR #${pr.number}: batch request failed (${err.status || err.message}); retrying individually.`);
                 const added = [];
-                for (const login of toRequest) {
+                for (const login of candidates) {
+                  if (added.length >= needed) break;
                   try {
                     await github.rest.pulls.requestReviewers({
                       owner: context.repo.owner,
