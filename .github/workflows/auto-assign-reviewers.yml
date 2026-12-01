@@ -1,8 +1,17 @@
 name: Auto-Assign Reviewers
 
 on:
-  pull_request:
+  # pull_request_target runs with write permission on both internal and external fork PRs
+  # without requiring manual maintainer approval. We ONLY check out the trusted base branch
+  # and never execute PR head code.
+  pull_request_target:
     types: [opened, ready_for_review, reopened]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Optional PR number to assign reviewers to (leave empty for all open non-draft PRs)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -12,20 +21,20 @@ jobs:
   assign-reviewers:
     name: Request Reviewers on Ready PR
     runs-on: ubuntu-latest
-    if: github.event.pull_request.draft == false
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     steps:
-      - name: Checkout repository
+      - name: Checkout trusted base branch
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.ref || github.ref_name }}
 
       - name: Request configured collaborator reviewers
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
-            const pr = context.payload.pull_request;
-            const author = (pr.user && pr.user.login || '').toLowerCase();
 
-            // Parse reviewers list from .github/reviewers.yml
+            // Parse reviewers list from trusted base branch's .github/reviewers.yml
             const raw = fs.readFileSync('.github/reviewers.yml', 'utf8');
             const configured = [];
             for (const line of raw.split('\n')) {
@@ -34,55 +43,86 @@ jobs:
               if (match) configured.push(match[1]);
             }
 
-            // Skip anyone already requested or who has already reviewed
-            const alreadyRequested = new Set(
-              (pr.requested_reviewers || []).map(u => u.login.toLowerCase())
-            );
-            const { data: reviews } = await github.rest.pulls.listReviews({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pr.number,
-              per_page: 100,
-            });
-            for (const rev of reviews) {
-              if (rev.user && rev.user.login) {
-                alreadyRequested.add(rev.user.login.toLowerCase());
+            async function assignForPr(pr) {
+              if (pr.draft) {
+                core.info(`Skipping draft PR #${pr.number}.`);
+                return;
               }
-            }
-
-            // Verify repository access so non-collaborators never cause a 422 failure
-            let allowedLogins = null;
-            try {
-              const { data: collabs } = await github.rest.repos.listCollaborators({
+              const author = (pr.user && pr.user.login || '').toLowerCase();
+              const alreadyRequested = new Set(
+                (pr.requested_reviewers || []).map(u => u.login.toLowerCase())
+              );
+              const { data: reviews } = await github.rest.pulls.listReviews({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
+                pull_number: pr.number,
                 per_page: 100,
               });
-              allowedLogins = new Set(collabs.map(c => c.login.toLowerCase()));
-            } catch (err) {
-              core.info(`Could not list collaborators (${err.status || err.message}); proceeding with configured list.`);
-            }
-
-            const toRequest = configured.filter(login => {
-              const low = login.toLowerCase();
-              if (low === author) return false;
-              if (alreadyRequested.has(low)) return false;
-              if (allowedLogins && !allowedLogins.has(low)) {
-                core.warning(`Skipping ${login}: not currently a repository collaborator.`);
-                return false;
+              for (const rev of reviews) {
+                if (rev.user && rev.user.login) {
+                  alreadyRequested.add(rev.user.login.toLowerCase());
+                }
               }
-              return true;
-            });
 
-            if (toRequest.length === 0) {
-              core.info('No new reviewers to request.');
-              return;
+              const toRequest = configured.filter(login => {
+                const low = login.toLowerCase();
+                return low !== author && !alreadyRequested.has(low);
+              });
+
+              if (toRequest.length === 0) {
+                core.info(`PR #${pr.number}: no new reviewers to request.`);
+                return;
+              }
+
+              try {
+                await github.rest.pulls.requestReviewers({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: pr.number,
+                  reviewers: toRequest,
+                });
+                core.info(`PR #${pr.number}: requested reviewers: ${toRequest.join(', ')}`);
+              } catch (err) {
+                // If one configured user lacks repo access (422), request the rest individually.
+                core.warning(`PR #${pr.number}: batch request failed (${err.status || err.message}); retrying individually.`);
+                const added = [];
+                for (const login of toRequest) {
+                  try {
+                    await github.rest.pulls.requestReviewers({
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      pull_number: pr.number,
+                      reviewers: [login],
+                    });
+                    added.push(login);
+                  } catch (innerErr) {
+                    core.warning(`PR #${pr.number}: skipped ${login} (${innerErr.status || innerErr.message})`);
+                  }
+                }
+                core.info(`PR #${pr.number}: requested reviewers: ${added.join(', ') || 'none'}`);
+              }
             }
 
-            await github.rest.pulls.requestReviewers({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pr.number,
-              reviewers: toRequest,
-            });
-            core.info(`Requested reviewers: ${toRequest.join(', ')}`);
+            if (context.eventName === 'workflow_dispatch') {
+              const inputPr = '${{ github.event.inputs.pr_number }}'.trim();
+              if (inputPr) {
+                const { data: pr } = await github.rest.pulls.get({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: Number(inputPr),
+                });
+                await assignForPr(pr);
+              } else {
+                const { data: prs } = await github.rest.pulls.list({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  state: 'open',
+                  per_page: 100,
+                });
+                for (const pr of prs) {
+                  await assignForPr(pr);
+                }
+              }
+            } else {
+              await assignForPr(context.payload.pull_request);
+            }
