@@ -16,8 +16,16 @@ def test_reviewers_config_valid():
 def test_auto_assign_workflow_valid():
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "auto-assign-reviewers.yml").read_text(encoding="utf-8"))
     on_block = wf.get("on") or wf.get(True)
-    pr_types = set(on_block["pull_request"]["types"])
+    # Must use pull_request_target so external fork PRs get write permissions and run without approval
+    pr_types = set(on_block["pull_request_target"]["types"])
     assert {"opened", "ready_for_review", "reopened"} <= pr_types
+    assert "workflow_dispatch" in on_block
     job = wf["jobs"]["assign-reviewers"]
     assert "draft == false" in str(job["if"])
     assert wf["permissions"]["pull-requests"] == "write"
+    # Must only check out the trusted base ref, never PR head code
+    checkout_step = job["steps"][0]
+    assert "base.ref" in str(checkout_step.get("with", {}).get("ref", ""))
+    # Must not filter via repos.listCollaborators (empty under default GITHUB_TOKEN)
+    script_text = str(job["steps"][1].get("with", {}).get("script", ""))
+    assert "listCollaborators" not in script_text
