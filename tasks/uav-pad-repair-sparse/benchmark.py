@@ -91,5 +91,3 @@ def identify(checkpoint, windows):
         if not improved:
             break
     return best
-
-
