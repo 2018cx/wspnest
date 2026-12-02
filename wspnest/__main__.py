@@ -195,6 +195,9 @@ def cmd_check(a):
         mean = lambda r: sum(r.values()) / len(r) if r else None
         q.update(mode="harbor", n=len(names), n_generated=n, oracle=mean(oracle), null=mean(null),
                  deterministic=bool(oracle) and oracle == oracle2, n_scored=len(oracle), no_canary=no_canary[:20], leaked=leaked[:20])
+        expected = card.get("check", {}).get("oracle_scores")
+        if expected is not None:
+            q["oracle_ok"] = oracle_matches(oracle, oracle2, names, expected)
     q["chance"] = chance
     q["bars"] = {"pinned": q["pinned"], "oracle": q["oracle_ok"] if "oracle_ok" in q else (q.get("oracle") or 0) >= 0.95, "null": q.get("null") is not None and q["null"] <= chance + 0.05,
                  "deterministic": bool(q.get("deterministic")), "canary": not q.get("no_canary"), "hidden": not q.get("leaked"),
@@ -203,6 +206,20 @@ def cmd_check(a):
     json.dump(q, open(os.path.join(TASKS, a.task, "quality.json"), "w"), indent=1)
     print(json.dumps({k: q[k] for k in ("task", "mode", "oracle", "null", "chance", "bars", "pass") if k in q}, indent=1))
     sys.exit(0 if q["pass"] else 1)
+
+
+def oracle_matches(first, second, names, expected):
+    """Continuous tasks pin per-item scores rather than requiring a 0.95 mean."""
+    if not names or set(first) != set(names) or set(second) != set(names):
+        return False
+    for name in names:
+        target = expected.get(name)
+        if type(target) not in (int, float) or not 0 <= target <= 1:
+            return False
+        if not all(0 <= run[name] <= 1 and abs(run[name] - target) <= 0.01
+                   for run in (first, second)):
+            return False
+    return True
 
 
 def main():
