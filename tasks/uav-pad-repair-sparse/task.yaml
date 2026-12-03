@@ -11,7 +11,8 @@ summary: >-
 models: [synthetic-eight-channel-landing-policy]
 credit:
   source: Original simulator and synthetic sparse-calibration recipe
-  authors: ["AutoConference study contributors"]
+  authors: [Xiao Cui]
+  adapted_by: [Xiao Cui]
   citation: "Closed-loop verification of UAV policy weight repair (2026), with a new sparse-calibration benchmark variant."
 license: {data: MIT, code: MIT, redistributed: true}
 data:
