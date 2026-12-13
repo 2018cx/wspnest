@@ -322,10 +322,15 @@ def check_reward_contract_and_baselines(root: Path = ROOT, task_ids: list[str] |
             if not isinstance(b, dict):
                 continue
             b_name = str(b.get("name", "<unnamed>"))
+            if "uses_gradients" in b and not isinstance(b["uses_gradients"], bool):
+                errors.append(
+                    f"tasks/{tid}/task.yaml: baseline {b_name!r} uses_gradients must be boolean (got {b['uses_gradients']!r})"
+                )
             score = b.get("score")
             if score is None:
                 continue
-            if not isinstance(score, (int, float)) or not (0.0 <= float(score) <= 1.0):
+            bounded = bool(metric.get("bounded", True))
+            if not isinstance(score, (int, float)) or (bounded and not (0.0 <= float(score) <= 1.0)):
                 errors.append(
                     f"tasks/{tid}/task.yaml: baseline {b_name!r} score must be in [0, 1] higher-is-better (got {score!r})"
                 )
@@ -336,6 +341,25 @@ def check_reward_contract_and_baselines(root: Path = ROOT, task_ids: list[str] |
 
         if not any_scored:
             errors.append(f"tasks/{tid}/task.yaml: at least one baseline must report a numeric score in [0, 1]")
+
+        # Contract v0.6 Sec. 9: validate known_issues.yaml schema when present
+        ki_path = tdir / "known_issues.yaml"
+        if ki_path.is_file():
+            ki_data = yaml.safe_load(ki_path.read_text(encoding="utf-8"))
+            issues_list = ki_data.get("issues", []) if isinstance(ki_data, dict) else ki_data
+            if not isinstance(issues_list, list):
+                errors.append(f"tasks/{tid}/known_issues.yaml: expected a YAML list or {{issues: [...]}}")
+            else:
+                req_fields = ("id", "date", "severity", "status", "affects_score")
+                for idx, item in enumerate(issues_list):
+                    if not isinstance(item, dict):
+                        errors.append(f"tasks/{tid}/known_issues.yaml[{idx}]: entry must be a mapping")
+                        continue
+                    missing = [k for k in req_fields if k not in item]
+                    if missing:
+                        errors.append(f"tasks/{tid}/known_issues.yaml[{idx}]: missing fields {', '.join(missing)}")
+                    if "affects_score" in item and not isinstance(item["affects_score"], bool):
+                        errors.append(f"tasks/{tid}/known_issues.yaml[{idx}]: affects_score must be boolean")
 
         qpath = tdir / "quality.json"
         if qpath.is_file():
@@ -357,7 +381,8 @@ def check_reward_contract_and_baselines(root: Path = ROOT, task_ids: list[str] |
 
         if scored_non_oracle:
             ref_name, ref_score = max(scored_non_oracle, key=lambda kv: kv[1])
-            summaries.append(f"{tid}: floor={floor:.3f}, ref(0.5)={ref_score:.3f} ({ref_name})")
+            gap = ref_score - floor
+            summaries.append(f"{tid}: x_floor={floor:.3f}, x_ref(0.5)={ref_score:.3f}, gap={gap:.3f} ({ref_name})")
 
     if errors:
         return CheckResult("reward contract & anchors", False, errors)

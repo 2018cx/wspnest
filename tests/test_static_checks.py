@@ -75,6 +75,29 @@ def test_reward_contract_rejects_out_of_range_and_inverted_scores(tmp_path: Path
     assert "higher-is-better" in joined
 
 
+def test_known_issues_and_uses_gradients_v06_validation(tmp_path: Path):
+    tdir = tmp_path / "tasks" / "v06-task"
+    tdir.mkdir(parents=True)
+    (tdir / "task.yaml").write_text(
+        yaml.safe_dump({
+            "id": "v06-task",
+            "metric": {"name": "acc", "chance": 0.1},
+            "baselines": [{"name": "strong", "score": 0.6, "uses_gradients": "yes"}],
+        }),
+        encoding="utf-8",
+    )
+    (tdir / "known_issues.yaml").write_text(
+        yaml.safe_dump([{"id": "KI-1", "date": "2026-12-14", "affects_score": "nope"}]),
+        encoding="utf-8",
+    )
+    res = sc.check_reward_contract_and_baselines(tmp_path, task_ids=["v06-task"])
+    assert not res.passed
+    joined = "\n".join(res.details)
+    assert "uses_gradients must be boolean" in joined
+    assert "missing fields severity, status" in joined
+    assert "affects_score must be boolean" in joined
+
+
 def test_harbor_dir_test_and_train_canary_semantics(tmp_path: Path):
     canary = sc.load_canary(ROOT)
 
