@@ -390,6 +390,36 @@ def check_reward_contract_and_baselines(root: Path = ROOT, task_ids: list[str] |
     return CheckResult("reward contract & anchors", True, [detail] + summaries)
 
 
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def check_pr_description(body: str, *, is_task_pr: bool = False) -> CheckResult:
+    """Verify PR descriptions include standard sections (Summary/What changed, Verification, and Measurements on task PRs)."""
+    cleaned = _HTML_COMMENT_RE.sub("", body or "").strip()
+    if len(cleaned) < 40:
+        return CheckResult(
+            "pr description format",
+            False,
+            ["PR description is empty or too short (< 40 chars); fill out .github/pull_request_template.md."],
+        )
+
+    lower = cleaned.lower()
+    errors: list[str] = []
+    if not any(h in lower for h in ("## summary", "## what", "## why", "### summary", "### what")):
+        errors.append("Missing a Summary / What changed section heading (e.g. `## Summary`).")
+    if not any(h in lower for h in ("## verification", "## checks", "## testing", "### verification", "### checks")):
+        errors.append("Missing a Verification / Checks section heading (e.g. `## Verification`).")
+    if is_task_pr and not any(
+        h in lower for h in ("## measurements", "## baselines", "## results", "### measurements", "### baselines")
+    ):
+        errors.append("Task PR is missing a Measurements / Baselines section (e.g. `## Measurements`).")
+
+    if errors:
+        return CheckResult("pr description format", False, errors)
+    kind = "task PR" if is_task_pr else "PR"
+    return CheckResult("pr description format", True, [f"Standard {kind} description sections verified."])
+
+
 def render_markdown(results: list[CheckResult]) -> str:
     all_ok = all(r.passed for r in results)
     status = "PASSED" if all_ok else "FAILED"
@@ -425,6 +455,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--harbor-dir", type=Path, help="Optional generated Harbor output directory to validate.")
     ap.add_argument("--split", choices=("test", "train"), default="test", help="Split semantics for --harbor-dir.")
     ap.add_argument("--skip-validate", action="store_true", help="Skip `python -m wspnest validate`.")
+    ap.add_argument("--pr-body-file", type=Path, help="Optional file containing the PR description to check.")
+    ap.add_argument("--is-task-pr", action="store_true", help="Require Measurements/Baselines section in --pr-body-file.")
     ap.add_argument("--markdown-out", type=Path, help="Optional path to write a Markdown summary table.")
     args = ap.parse_args(argv)
 
@@ -437,6 +469,9 @@ def main(argv: list[str] | None = None) -> int:
     results.append(check_no_oversized_blobs(ROOT))
     if args.harbor_dir:
         results.append(check_harbor_dir(args.harbor_dir, split=args.split))
+    if args.pr_body_file and args.pr_body_file.is_file():
+        body_text = args.pr_body_file.read_text(encoding="utf-8", errors="replace")
+        results.append(check_pr_description(body_text, is_task_pr=args.is_task_pr))
 
     for r in results:
         tag = "PASS" if r.passed else "FAIL"

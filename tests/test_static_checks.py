@@ -165,3 +165,30 @@ def test_workflow_yaml_parses():
     wf = ROOT / ".github" / "workflows" / "static-checks.yml"
     parsed = yaml.safe_load(wf.read_text(encoding="utf-8"))
     assert "jobs" in parsed and "static-checks" in parsed["jobs"]
+    tpl = ROOT / ".github" / "pull_request_template.md"
+    assert tpl.is_file()
+    tpl_text = tpl.read_text(encoding="utf-8")
+    assert "## Summary" in tpl_text and "## Verification" in tpl_text
+
+
+def test_pr_description_check():
+    bad = sc.check_pr_description("fix stuff", is_task_pr=False)
+    assert not bad.passed
+
+    missing_meas = sc.check_pr_description(
+        "## Summary\nAdd a new write task for testing.\n\n## Verification\n- pytest passes\n",
+        is_task_pr=True,
+    )
+    assert not missing_meas.passed
+    assert any("Measurements" in d for d in missing_meas.details)
+
+    good_task = sc.check_pr_description(
+        "## Summary\nAdd demo task.\n\n## Measurements\n| Baseline | Score |\n\n## Verification\n- pytest passes\n",
+        is_task_pr=True,
+    )
+    assert good_task.passed
+    good_non_task = sc.check_pr_description(
+        "## Summary\nUpdate static checks workflow.\n\n## Verification\n- pytest passes\n",
+        is_task_pr=False,
+    )
+    assert good_non_task.passed
