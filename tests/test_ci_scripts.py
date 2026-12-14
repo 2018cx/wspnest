@@ -161,18 +161,26 @@ def test_render_trial_summary_flags_out_of_range_reward(tmp_path: Path):
 def test_all_ci_workflows_parse_and_satisfy_security_invariants():
     wf_dir = ROOT / ".github" / "workflows"
     workflows = sorted(wf_dir.glob("*.yml"))
-    assert len(workflows) >= 3
+    assert len(workflows) >= 1
     for wf in workflows:
         parsed = yaml.safe_load(wf.read_text(encoding="utf-8"))
         assert isinstance(parsed, dict) and "jobs" in parsed and len(parsed["jobs"]) >= 1
 
-    for name in ("harbor-trials.yml", "task-quality-judge.yml", "checks-passed.yml"):
-        text = (wf_dir / name).read_text(encoding="utf-8")
-        assert "'${{ github.event.inputs." not in text
-        assert '"${{ github.event.inputs.' not in text
+    # Duplicate workflows removed (Emmy's task-quality.yml is the single LLM judge; PR #5 static-checks.yml is the single fast gate)
+    assert not (wf_dir / "task-quality-judge.yml").exists()
+    assert not (wf_dir / "checks-passed.yml").exists()
 
-    trials_text = (wf_dir / "harbor-trials.yml").read_text(encoding="utf-8")
+    trials_path = wf_dir / "harbor-trials.yml"
+    trials_text = trials_path.read_text(encoding="utf-8")
+    trials_yaml = yaml.safe_load(trials_text)
+    assert "'${{ github.event.inputs." not in trials_text
+    assert '"${{ github.event.inputs.' not in trials_text
     assert "head_repo" in trials_text and "head_sha" in trials_text and "is_fork" in trials_text
-
-    judge_text = (wf_dir / "task-quality-judge.yml").read_text(encoding="utf-8")
-    assert "QUALITY.md" in judge_text and "CONTRIBUTING.md" in judge_text and "head_sha" in judge_text
+    # Enforces non-author maintainer check from default_branch:.github/reviewers.yml
+    assert ".github/reviewers.yml" in trials_text
+    assert "commenter === prAuthor" in trials_text
+    # Enforces static preflight gate & /baselines mode & protected maintainer-trials environment
+    assert "run_static_checks.py" in trials_text
+    assert "/baselines" in trials_text
+    assert trials_yaml["jobs"]["run-agent-trials"]["environment"] == "maintainer-trials"
+    assert "ANTHROPIC_API_KEY" not in yaml.safe_dump(trials_yaml["jobs"]["run-free-trials"])
