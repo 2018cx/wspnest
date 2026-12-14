@@ -5,22 +5,17 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wspnest"
 version = "0.1.0"
-description = "WSPNest benchmark harness and task-author verification CLI"
+description = "WSPNest benchmark harness and CLI"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0",
-]
-
-[project.optional-dependencies]
-dev = [
-    "pytest>=8.0",
-]
-ml = [
+    "numpy",
     "torch",
     "transformers>=5.7",
     "peft",
     "huggingface_hub",
+    "pytest>=8.0",
 ]
 
 [project.scripts]

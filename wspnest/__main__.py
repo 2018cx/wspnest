@@ -231,8 +231,28 @@ def cmd_train_data(a):
     return cmd_build(a)
 
 
+def _load_dotenv() -> None:
+    """Load key=value pairs from repo-root .env into os.environ without overriding existing env vars."""
+    env_path = os.path.join(ROOT, ".env")
+    if not os.path.isfile(env_path):
+        return
+    try:
+        for raw in open(env_path, encoding="utf-8"):
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and v and k not in os.environ:
+                os.environ[k] = v
+    except OSError:
+        pass
+
+
 def cmd_run(a):
     """Build Harbor tasks and run local Harbor trials using your own local environment and API keys."""
+    _load_dotenv()
     a.split = "test"
     card, n = cmd_build(a)
     jobs = os.path.abspath(a.jobs_dir)
