@@ -25,16 +25,16 @@ def test_pyproject_declares_wspnest_console_script():
     assert data["project"]["scripts"]["wspnest"] == "wspnest.__main__:main"
 
 
-def test_cli_help_shows_four_primary_commands_and_hides_agentic_run():
+def test_cli_help_shows_five_primary_commands_and_hides_legacy_aliases():
     res = _run_cli("--help")
     assert res.returncode == 0
-    for cmd in ("lint", "check", "baselines", "build"):
+    for cmd in ("lint", "check", "baselines", "build", "run"):
         assert cmd in res.stdout
     assert "==SUPPRESS==" not in res.stdout
     assert "train-data" not in res.stdout
-    # Agentic trial execution (`run`) must not be exposed in the public CLI
-    bad = _run_cli("run", "wsp-gym")
-    assert bad.returncode != 0
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "uv run wspnest run" in readme
+    assert "maintainer-trials" in readme
 
 
 def test_cli_lint_and_baselines_work_on_repo():
