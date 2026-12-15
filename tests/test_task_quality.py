@@ -1,106 +1,149 @@
-import importlib.util
+"""Unit tests for the advisory pre-trial task quality review workflow."""
+from __future__ import annotations
+
 import json
 from pathlib import Path
+import sys
 import unittest
-from unittest.mock import patch
+from unittest import mock
 
-spec = importlib.util.spec_from_file_location(
-    "quality_gate", Path(__file__).resolve().parents[1] / "ci_checks/task_quality.py")
-q = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(q)
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ci_checks"))
+import task_quality as tq  # noqa: E402
 
 
-class ReviewTests(unittest.TestCase):
-    def test_rubric(self):
-        self.assertEqual(len(q.criteria()), 23)
-        self.assertEqual(len(q.criteria(q.STAGES[:3])), 19)
+class TaskQualityTests(unittest.TestCase):
+    def test_rubrics_load_with_expected_criteria(self):
+        pre = tq.load_rubric(tq.PRE_TRIAL_RUBRIC)
+        expected = [
+            "wsp_scope",
+            "distinctness",
+            "spec_and_verifier_alignment",
+            "prompt_hygiene",
+            "anti_cheat_and_isolation",
+            "holdout_and_transfer",
+            "baselines_and_headroom",
+            "side_effects_and_shortcuts",
+            "feasibility_and_reproducibility",
+        ]
+        self.assertEqual(list(pre.keys()), expected)
 
-    def test_paths(self):
-        self.assertEqual(q.tasks([{"filename": "docs/X"}, {"filename": "tasks/_template/a"},
-                         {"filename": "tasks/a-1/y", "previous_filename": "tasks/b/y"}]),
-                         ["a-1", "b"])
-        with self.assertRaises(ValueError):
-            q.tasks([{"filename": "tasks/../X"}])
+        reeval = tq.load_rubric(tq.REEVAL_RUBRIC)
+        self.assertEqual(list(reeval.keys()), ["replay", "integrity", "headroom", "disposition"])
 
-    def test_fail_closed(self):
-        row = dict(id="x", verdict="PASS", reason="shown", quote="evidence")
-        for rows in ([], [row, row], [dict(row, verdict="NOT_REQUIRED")],
-                     [dict(row, id="other")], [dict(row, quote="invented")]):
-            with self.assertRaises(ValueError):
-                q.validate(rows, {"x": {}}, "evidence")
-        self.assertEqual(q.validate([row], {"x": {}}, "evidence")["x"][0], "PASS")
+    def test_workflow_skips_drafts_and_never_checks_out_pr_code(self):
+        wf_path = ROOT / ".github" / "workflows" / "task-quality.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        wf = yaml.safe_load(text)
+        self.assertIn("pull_request_target", wf[True])
+        self.assertIn("workflow_dispatch", wf[True])
+        self.assertIn("schedule", wf[True])
+        self.assertIn("github.event.pull_request.draft == false", text)
+        self.assertIn("ref: ${{ github.event.repository.default_branch }}", text)
+        self.assertNotIn("github.event.pull_request.head", text)
+        self.assertFalse((ROOT / ".github" / "workflows" / "rubric-pilot.yml").exists())
 
-    def test_exceptions(self):
-        def note(body, name="reviewer"):
-            return dict(body=body, user=dict(login=name), html_url="url")
-        notes = [note("/not-required abc x scope reason", "author"),
-                 note("/not-required abc y scope reason"), note("/trials old x evidence"),
-                 note("/not-required abc x trials reason")]
-        decide = lambda: q.decisions(notes, {"reviewer"}, "abc", "x", {"scope", "trials"})
-        self.assertEqual(decide(), ({"trials": "url"}, ""))
-        notes.extend([note("/reinstate abc x trials reason"), note("/trials abc x runs")])
-        self.assertEqual(decide(), ({}, "runs"))
+    def test_parse_and_verify_handles_fences_and_unverified_quotes_gracefully(self):
+        rubric = tq.load_rubric(tq.PRE_TRIAL_RUBRIC)
+        evidence = "task.yaml: id: demo-task\ninstruction.md: Edit row 0 in closed form without gradients.\n"
+        fenced = "```json\n" + json.dumps([
+            {
+                "id": "wsp_scope",
+                "verdict": "PASS",
+                "reason": "Requires closed-form weight editing.",
+                "quote": "Edit row 0 in closed form",
+            },
+            {
+                "id": "prompt_hygiene",
+                "verdict": "FAIL",
+                "reason": "Fabricated quote should downgrade cleanly to WARN.",
+                "quote": "this quote does not exist anywhere in evidence",
+            },
+        ]) + "\n```"
 
-    @patch.dict(q.ENV, ANTHROPIC_API_KEY="test", JUDGE_MODEL="test")
-    @patch.object(q, "judge")
-    @patch.object(q, "api")
-    def test_trials_and_failure(self, api, judge):
-        api.return_value = dict(content="ZXZpZGVuY2U=", type="file", size=8)
-        judge.side_effect = lambda rubric, evidence: {k: ("PASS", "ok") for k in rubric}
-        args = ("x", "abc", [], {"reviewer"})
-        self.assertFalse(q.assess(*args)[0])
-        args[2].append(dict(user=dict(login="reviewer"), body="/trials abc x data"))
-        self.assertTrue(q.assess(*args)[0])
-        judge.side_effect = lambda rubric, evidence: {
-            k: ("FAIL" if k == "scope" else "PASS", "reason") for k in rubric}
-        self.assertFalse(q.assess(*args)[0])
+        parsed = tq.parse_and_verify_rows(fenced, rubric, evidence)
+        self.assertEqual(parsed["wsp_scope"][0], "PASS")
+        self.assertEqual(parsed["prompt_hygiene"][0], "WARN")
+        self.assertIn("[unverified citation]", parsed["prompt_hygiene"][1])
+        # Omitted criteria become WARN rather than crashing the workflow.
+        self.assertEqual(parsed["distinctness"][0], "WARN")
 
-    @patch.object(q, "api")
-    def test_quarter(self, api):
-        api.side_effect = [[], [{"type": "dir", "name": "test-task"}], {}]
-        q.quarterly()
-        self.assertIn("test-task", api.call_args.args[1]["body"])
+    def test_detect_changed_tasks_ignores_templates_and_non_tasks(self):
+        files = [
+            {"filename": "README.md"},
+            {"filename": "tasks/_template/task.yaml"},
+            {"filename": "tasks/lora-merge-wsp/generate.py"},
+            {"filename": "tasks/lora-merge-wsp/verifier/score.py"},
+            {"filename": "tasks/jepa-physics-wsp/task.yaml"},
+        ]
+        self.assertEqual(tq.detect_changed_tasks(files), ["jepa-physics-wsp", "lora-merge-wsp"])
 
-    @patch.dict(q.ENV, ANTHROPIC_API_KEY="mock", JUDGE_MODEL="claude-opus-5-5")
-    @patch.object(q, "request")
-    def test_incomplete_pilot_never_passes(self, request):
-        request.return_value = {"stop_reason": "max_tokens", "content": []}
-        with self.assertRaisesRegex(ValueError, "Incomplete model response"):
-            q.judge({"x": {}}, "evidence", pilot=True)
-        self.assertGreater(request.call_args.args[2]["max_tokens"], 8000)
+    def test_parse_review_command_and_model_resolution(self):
+        self.assertEqual(tq.parse_review_command("/review"), (True, None))
+        self.assertEqual(tq.parse_review_command("/review opus"), (True, "opus"))
+        self.assertEqual(tq.parse_review_command("looks good"), (False, None))
+        self.assertEqual(tq.resolve_judge_model("sonnet"), "claude-sonnet-5-5")
+        self.assertEqual(tq.resolve_judge_model("opus"), "claude-opus-5-5")
+        self.assertEqual(tq.resolve_judge_model("anthropic/claude-sonnet-5-5"), "claude-sonnet-5-5")
 
-    def test_pilot_is_opt_in(self):
-        self.assertEqual(q.pilot_target({"head_commit": {"message": "test"}}), (23, False))
-        self.assertEqual(q.pilot_target({"head_commit": {"message": "test [opus #10]"}}),
-                         (10, True))
-        self.assertEqual(q.pilot_target({"inputs": {"mode": "preview", "pr": "2"}}), (2, False))
-        with self.assertRaises(ValueError):
-            q.pilot_target({"inputs": {"mode": "opus", "pr": "../1"}})
+    def test_render_review_comment_is_advisory_and_sanitizes_markdown(self):
+        reports = [{
+            "task": "demo-task",
+            "files": ["task.yaml", "generate.py"],
+            "results": {
+                "wsp_scope": ("PASS", "Solid weight-space problem."),
+                "prompt_hygiene": ("WARN", "Mentions @author | `score`."),
+                "baselines_and_headroom": ("FAIL", "Missing random-edit control."),
+            },
+        }]
+        md, totals = tq.render_review_comment(reports, sha="abcdef1234567", model="claude-sonnet-5-5")
+        self.assertEqual(totals, {"PASS": 1, "WARN": 1, "FAIL": 1})
+        self.assertIn(tq.COMMENT_MARKER, md)
+        self.assertIn("<!-- wspnest-sha:abcdef1 -->", md)
+        self.assertIn("(Advisory)", md)
+        self.assertIn("(at)author / 'score'", md)
 
-    @patch.object(q, "api")
-    def test_snapshot_reads_pinned_blobs_only(self, api):
-        tree = [{"path": "tasks/x/" + name, "mode": mode, "sha": name, "size": 20}
-                for name, mode in [("task.yaml", "100644"), ("generate.py", "120000"),
-                                   ("private.bin", "100644")]]
-        api.side_effect = [{"tree": tree}, {"content": "ZXZpZGVuY2U="}]
-        report = q.snapshot("x", "head", {"body": "untrusted"})
-        self.assertEqual(report["files"], ["task.yaml"])
-        self.assertIn("evidence", report["evidence"])
-        self.assertEqual(api.call_args_list[0].args, ("git/trees/head?recursive=1",))
-        self.assertEqual(api.call_args_list[1].args, ("git/blobs/task.yaml",))
+    def test_main_skips_draft_pr_without_calling_judge(self):
+        event = {
+            "pull_request": {"number": 42},
+            "repository": {"default_branch": "main"},
+        }
+        tmp = ROOT / ".tmp_test_event.json"
+        tmp.write_text(json.dumps(event), encoding="utf-8")
+        try:
+            with mock.patch.dict(tq.ENV, {
+                "GITHUB_EVENT_NAME": "pull_request_target",
+                "GITHUB_EVENT_PATH": str(tmp),
+                "GITHUB_REPOSITORY": "WSPNest/wspnest",
+                "GH_TOKEN": "tok",
+                "ANTHROPIC_API_KEY": "key",
+            }, clear=False), \
+            mock.patch.object(tq, "gh_api", return_value={"state": "open", "draft": True, "base": {"ref": "main"}, "head": {"sha": "abc1234"}}), \
+            mock.patch.object(tq, "call_judge") as m_judge:
+                rc = tq.main()
+                self.assertEqual(rc, 0)
+                m_judge.assert_not_called()
+        finally:
+            tmp.unlink(missing_ok=True)
 
-    @patch.dict(q.ENV, ANTHROPIC_API_KEY="mock", JUDGE_MODEL="claude-opus-5-5")
-    @patch.object(q, "request")
-    def test_pilot_citations_and_model(self, request):
-        rows = [dict(id="x", verdict="FAIL", reason="bad", quote="in source"),
-                dict(id="y", verdict="PASS", reason="good", quote="invented")]
-        request.return_value = {"content": [{"type": "text", "text": json.dumps(rows)}]}
-        result = q.judge({"x": {}, "y": {}}, "in source", pilot=True)
-        self.assertEqual(request.call_args.args[2]["model"], "claude-opus-5-5")
-        self.assertEqual(result["x"][0], "FAIL")
-        self.assertEqual(result["y"][0], "MISSING")
-        with self.assertRaises(ValueError):
-            q.validate([dict(rows[0], verdict="MISSING")], {"x": {}}, "")
+    def test_upsert_sticky_comment_updates_same_sha_and_minimizes_old(self):
+        comments = [
+            {"id": 10, "node_id": "NODE_OLD", "body": f"{tq.COMMENT_MARKER}\n<!-- wspnest-sha:1111111 -->\nold"},
+            {"id": 20, "node_id": "NODE_CUR", "body": f"{tq.COMMENT_MARKER}\n<!-- wspnest-sha:2222222 -->\ncur"},
+        ]
+        with mock.patch.object(tq, "gh_pages", return_value=comments), \
+             mock.patch.object(tq, "gh_graphql") as m_gql, \
+             mock.patch.object(tq, "gh_api") as m_api:
+            tq.upsert_sticky_comment(99, "2222222abcdef", f"{tq.COMMENT_MARKER}\n<!-- wspnest-sha:2222222 -->\nnew")
+            m_gql.assert_called_once()
+            self.assertEqual(m_gql.call_args[0][1], {"id": "NODE_OLD"})
+            m_api.assert_called_once_with(
+                "issues/comments/20",
+                payload={"body": f"{tq.COMMENT_MARKER}\n<!-- wspnest-sha:2222222 -->\nnew"},
+                method="PATCH",
+            )
 
 
 if __name__ == "__main__":
