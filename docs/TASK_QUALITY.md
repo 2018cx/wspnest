@@ -43,6 +43,21 @@ Post new top-level PR comments. Replace placeholders with the full head SHA and 
 
 Reviewer authority comes from the default branch's block list in `.github/reviewers.yml`. Use new comments, not edits. On rerun the last matching ruling and trial note apply. New commits invalidate both. A waiver does not bypass independent execution checks or grant overall PR approval.
 
+## Run a non-blocking pilot
+
+On the PR #29 branch, a normal push runs free tests and previews #23. To select a different task, use a commit subject containing `[preview #10]`. To request Claude Opus 5.5, push a commit containing `[opus #10]` on that branch. For example, from a clean checkout of `emmy/task-quality-rubrics`:
+
+```sh
+git commit --allow-empty -m "Review Hopper [opus #10]"
+git push origin HEAD:emmy/task-quality-rubrics
+```
+
+Once this workflow is on the default branch, choose **Actions → Rubric pilot → Run workflow**, enter the task PR number and select **preview** or **opus**. Open the run summary for the file inventory and results. Rerunning a live job incurs provider charges again. The pilot uses the repository secret `ANTHROPIC_API_KEY` for one request per task directory (up to three) and leaves the production model unchanged.
+
+Only the trusted workflow branch is checked out. Public PR text and selected text blobs at the task head SHA are untrusted inputs. The pilot can review older PRs without `REVIEW.md`. It sends up to 6,000 description characters and approximately 100,000 source characters per task to Anthropic, omitting large files and shortening long ones. Never include secrets or private evaluation data. The inventory lists included files. Inspect the full PR before acting on missing evidence.
+
+Green means the pilot ran. It does not approve tasks, run Harbor, post comments, or apply exemptions. PASS and FAIL require a matching excerpt. MISSING covers insufficient evidence, missing trial verification and unmatched citations. Production requirements remain unchanged.
+
 ## Maintainer rollout
 
 1. Run `python3 tests/test_task_quality.py` with Python 3.11+. Dry-run the rubric on existing submissions before requiring it. The workflow runs from the default branch after merge. Do not test untrusted code in this privileged job.

@@ -61,6 +61,39 @@ class ReviewTests(unittest.TestCase):
         q.quarterly()
         self.assertIn("test-task", api.call_args.args[1]["body"])
 
+    def test_pilot_is_opt_in(self):
+        self.assertEqual(q.pilot_target({"head_commit": {"message": "test"}}), (23, False))
+        self.assertEqual(q.pilot_target({"head_commit": {"message": "test [opus #10]"}}),
+                         (10, True))
+        self.assertEqual(q.pilot_target({"inputs": {"mode": "preview", "pr": "2"}}), (2, False))
+        with self.assertRaises(ValueError):
+            q.pilot_target({"inputs": {"mode": "opus", "pr": "../1"}})
+
+    @patch.object(q, "api")
+    def test_snapshot_reads_pinned_blobs_only(self, api):
+        tree = [{"path": "tasks/x/" + name, "mode": mode, "sha": name, "size": 20}
+                for name, mode in [("task.yaml", "100644"), ("generate.py", "120000"),
+                                   ("private.bin", "100644")]]
+        api.side_effect = [{"tree": tree}, {"content": "ZXZpZGVuY2U="}]
+        report = q.snapshot("x", "head", {"body": "untrusted"})
+        self.assertEqual(report["files"], ["task.yaml"])
+        self.assertIn("evidence", report["evidence"])
+        self.assertEqual(api.call_args_list[0].args, ("git/trees/head?recursive=1",))
+        self.assertEqual(api.call_args_list[1].args, ("git/blobs/task.yaml",))
+
+    @patch.dict(q.ENV, ANTHROPIC_API_KEY="mock", JUDGE_MODEL="claude-opus-5-5")
+    @patch.object(q, "request")
+    def test_pilot_citations_and_model(self, request):
+        rows = [dict(id="x", verdict="FAIL", reason="bad", quote="in source"),
+                dict(id="y", verdict="PASS", reason="good", quote="invented")]
+        request.return_value = {"content": [{"type": "text", "text": json.dumps(rows)}]}
+        result = q.judge({"x": {}, "y": {}}, "in source", pilot=True)
+        self.assertEqual(request.call_args.args[2]["model"], "claude-opus-5-5")
+        self.assertEqual(result["x"][0], "FAIL")
+        self.assertEqual(result["y"][0], "MISSING")
+        with self.assertRaises(ValueError):
+            q.validate([dict(rows[0], verdict="MISSING")], {"x": {}}, "")
+
 
 if __name__ == "__main__":
     unittest.main()
