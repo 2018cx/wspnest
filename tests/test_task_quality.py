@@ -103,5 +103,51 @@ class ReviewTests(unittest.TestCase):
             q.validate([dict(rows[0], verdict="MISSING")], {"x": {}}, "")
 
 
+@patch.dict(q.ENV, GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="org/repo",
+            GITHUB_RUN_ID="42")
+@patch.object(q, "summary")
+@patch.object(q, "api")
+class PilotCommentTests(unittest.TestCase):
+    payload = dict(number=23, sha="abc", reports=[
+        dict(task="demo", results={"scope": ("PASS", "fine"),
+                                   "trials": ("MISSING", "Need trial logs"),
+                                   "holdout": ("FAIL", "Visible seeds |\n`@team`")}),
+        dict(task="another", results={"scope": ("PASS", "fine")})])
+
+    def test_create_on_task_pr(self, api, summary):
+        api.side_effect = [[dict(user=dict(login="author"), body=q.PILOT_MARKER)],
+                           dict(state="open", head=dict(sha="abc")), dict(html_url="link")]
+        q.publish_pilot(self.payload)
+        thread, data = api.call_args.args
+        self.assertEqual(thread, "issues/23/comments")
+        body = data["body"]
+        self.assertTrue(body.startswith(q.PILOT_MARKER))
+        self.assertLess(body.index("Failed (1)"), body.index("Missing evidence (1)"))
+        for part in ("1/3 passed", "Holdout", "Need trial logs", "All criteria passed",
+                     "https://github.com/org/repo/actions/runs/42"):
+            self.assertIn(part, body)
+        self.assertNotIn("@team", body)
+        self.assertIn(r"Visible seeds \|", body)
+        self.assertIn("link", summary.call_args.args[0])
+
+    def test_update_only_marked_bot_comment(self, api, summary):
+        bot = dict(login="github-actions[bot]")
+        api.side_effect = [[dict(user=bot, id=5, body="Other review"),
+                            dict(user=bot, id=7, body=q.PILOT_MARKER + "\nPrevious")],
+                           dict(state="open", head=dict(sha="abc")), dict(html_url="link")]
+        q.publish_pilot(self.payload)
+        self.assertEqual(api.call_args.args[0], "issues/comments/7")
+        self.assertEqual(api.call_args.kwargs["method"], "PATCH")
+
+    def test_no_stale_or_closed_review(self, api, summary):
+        for state, sha in [("closed", "abc"), ("open", "changed")]:
+            api.reset_mock()
+            api.side_effect = [[], dict(state=state, head=dict(sha=sha))]
+            with self.assertRaisesRegex(ValueError, "Skipping comment"):
+                q.publish_pilot(self.payload)
+            self.assertEqual(api.call_count, 2)
+            summary.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

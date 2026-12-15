@@ -45,18 +45,13 @@ Reviewer authority comes from the default branch's block list in `.github/review
 
 ## Run a non-blocking pilot
 
-On the PR #29 branch, a normal push runs free tests and previews #23. To select a different task, use a commit subject containing `[preview #10]`. To request Claude Opus 5.5, push a commit containing `[opus #10]` on that branch. For example, from a clean checkout of `emmy/task-quality-rubrics`:
+Choose **Actions → Rubric pilot → Run workflow** on `main`, enter the task PR number and select **preview** or **opus**. Preview lists the inputs without calling the model or posting. Opus posts one advisory comment on the target PR after all tasks finish. It groups failures and missing evidence by task and links to the full Actions summary. A new run updates the same bot comment. If the PR closes or changes during review, the workflow skips publication and reports an error. Start a new run for the latest commit.
 
-```sh
-git commit --allow-empty -m "Review Hopper [opus #10]"
-git push origin HEAD:emmy/task-quality-rubrics
-```
-
-Once this workflow is on the default branch, choose **Actions → Rubric pilot → Run workflow**, enter the task PR number and select **preview** or **opus**. Open the run summary for the file inventory and results. Rerunning a live job incurs provider charges again. The pilot uses the repository secret `ANTHROPIC_API_KEY` for one request per task directory (up to three) and leaves the production model unchanged.
+Rerunning a live job incurs provider charges again. The pilot uses the repository secret `ANTHROPIC_API_KEY` for one request per task directory (up to three) and leaves the production model unchanged.
 
 Only the trusted workflow branch is checked out. Public PR text and selected text blobs at the task head SHA are untrusted inputs. The pilot can review older PRs without `REVIEW.md`. It sends up to 6,000 description characters and approximately 100,000 source characters per task to Anthropic, omitting large files and shortening long ones. Never include secrets or private evaluation data. The inventory lists included files. Inspect the full PR before acting on missing evidence.
 
-Green means the pilot ran. It does not approve tasks, run Harbor, post comments, or apply exemptions. PASS and FAIL require a matching excerpt. MISSING covers insufficient evidence, missing trial verification and unmatched citations. Production requirements remain unchanged.
+Green means the pilot ran. It does not approve tasks, run Harbor or apply exemptions. PASS and FAIL require a matching excerpt. MISSING covers insufficient evidence, missing trial verification and unmatched citations. Production requirements remain unchanged.
 
 ## Maintainer rollout
 
