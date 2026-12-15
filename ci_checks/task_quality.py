@@ -30,16 +30,16 @@ def criteria(stages=STAGES):
     return result
 
 
-def request(url, headers, payload=None):
+def request(url, headers, payload=None, *, method=None):
     body = None if payload is None else json.dumps(payload).encode()
-    with urlopen(Request(url, data=body, headers=headers), timeout=240) as r:
+    with urlopen(Request(url, data=body, headers=headers, method=method), timeout=240) as r:
         return json.load(r)
 
 
-def api(path, payload=None):
+def api(path, payload=None, *, method=None):
     return request("https://api.github.com/repos/" + ENV["GITHUB_REPOSITORY"] + "/" + path,
                    {"Authorization": "Bearer " + ENV["GH_TOKEN"],
-                    "Content-Type": "application/json"}, payload)
+                    "Content-Type": "application/json"}, payload, method=method)
 
 
 def pages(path):
@@ -255,6 +255,55 @@ def summary(line):
         print(line, file=out)
 
 
+PILOT_MARKER = "<!-- wspnest-rubric-pilot -->"
+
+
+def pilot_comment(payload, run_url):
+    lines = [PILOT_MARKER, "## WSPNest rubric review",
+             f"Opus 5.5 · Reviewed `{payload['sha'][:12]}` · [Full report]({run_url})", "",
+             "Advisory review of selected files. No task code was run."]
+    for report in payload["reports"]:
+        results = report["results"]
+        passed = [key for key, (v, _) in results.items() if v == "PASS"]
+        lines.extend(["", f"### `{report['task']}` · {len(passed)}/{len(results)} passed"])
+        for verdict, title in (("FAIL", "❌ Failed"), ("MISSING", "⚠️ Missing evidence")):
+            findings = [(key, reason) for key, (v, reason) in results.items() if v == verdict]
+            if not findings:
+                continue
+            lines.extend(["", f"#### {title} ({len(findings)})", "",
+                          "| Criterion | Finding or next step |", "| --- | --- |"])
+            for key, reason in findings:
+                # Render model text as prose, without Markdown, mentions or live URLs.
+                safe = " ".join(reason.split())[:400].replace("@", "＠")
+                safe = re.sub(r"([\\`*_{}\[\]()<>|~#&])", r"\\\1", safe)
+                safe = re.sub(r"(?i)(https?://|www\.)", r"\1" + "\u200b", safe)
+                lines.append(f"| **{key.capitalize()}** | {safe} |")
+        if len(passed) == len(results):
+            lines.extend(["", "✅ All criteria passed this static review."])
+        elif passed:
+            lines.extend(["", "<details><summary>Passed criteria</summary>", "",
+                          ", ".join(passed), "", "</details>"])
+    return "\n".join(lines)
+
+
+def publish_pilot(payload):
+    number, sha = payload["number"], payload["sha"]
+    thread = f"issues/{number}/comments"
+    existing = next((c for c in pages(thread)
+                     if c["user"]["login"] == "github-actions[bot]"
+                     and (c.get("body") or "").startswith(PILOT_MARKER)), None)
+    run = f"{ENV['GITHUB_SERVER_URL']}/{ENV['GITHUB_REPOSITORY']}/actions/runs/{ENV['GITHUB_RUN_ID']}"
+    body = pilot_comment(payload, run)
+    pr = api(f"pulls/{number}")
+    if pr["state"] != "open" or pr["head"]["sha"] != sha:
+        raise ValueError("PR closed or changed since review. Skipping comment.")
+    if existing:
+        comment = api(f"issues/comments/{existing['id']}", {"body": body}, method="PATCH")
+    else:
+        comment = api(thread, {"body": body})
+    summary(f"[View feedback on PR #{number}]({comment['html_url']})")
+
+
 def pilot_job(mode):
     path = Path(ENV["RUNNER_TEMP"]) / "wspnest-pilot.json"
     if mode == "preview":
@@ -281,6 +330,10 @@ def pilot_job(mode):
             summary(f"- **{report['task']}** — " + ", ".join(report["files"]))
         return
 
+    if mode == "publish":
+        publish_pilot(json.loads(path.read_text()))
+        return
+
     if not ENV.get("ANTHROPIC_API_KEY"):
         raise RuntimeError("Configure the ANTHROPIC_API_KEY repository secret")
     payload = json.loads(path.read_text())
@@ -290,6 +343,8 @@ def pilot_job(mode):
             "acceptance. No task execution or organizer sign-off.\n")
     for report in payload["reports"]:
         results = judge(rubric, report["evidence"], pilot=True)
+        report["results"] = {key: results[key] for key in rubric}
+        del report["evidence"]
         counts = [sum(v == label for v, _ in results.values())
                   for label in ("PASS", "FAIL", "MISSING")]
         print(f"Reviewed {report['task']}: {counts[0]} PASS / {counts[1]} FAIL / {counts[2]} MISSING")
@@ -300,10 +355,11 @@ def pilot_job(mode):
             safe = " ".join(reason.split()).replace(chr(96), "'").replace("@", "(at)")
             summary(f"{key:16} {verdict:8} {safe[:400]}")
         summary("```\n")
+    path.write_text(json.dumps(payload))
 
 
 def main():
-    if sys.argv[1:] in (["preview"], ["pilot"]):
+    if sys.argv[1:] in (["preview"], ["pilot"], ["publish"]):
         pilot_job(sys.argv[1])
         return
     event = json.loads(Path(ENV["GITHUB_EVENT_PATH"]).read_text())
