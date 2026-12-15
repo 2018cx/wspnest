@@ -61,6 +61,14 @@ class ReviewTests(unittest.TestCase):
         q.quarterly()
         self.assertIn("test-task", api.call_args.args[1]["body"])
 
+    @patch.dict(q.ENV, ANTHROPIC_API_KEY="mock", JUDGE_MODEL="claude-opus-5-5")
+    @patch.object(q, "request")
+    def test_incomplete_pilot_never_passes(self, request):
+        request.return_value = {"stop_reason": "max_tokens", "content": []}
+        with self.assertRaisesRegex(ValueError, "Incomplete model response"):
+            q.judge({"x": {}}, "evidence", pilot=True)
+        self.assertGreater(request.call_args.args[2]["max_tokens"], 8000)
+
     def test_pilot_is_opt_in(self):
         self.assertEqual(q.pilot_target({"head_commit": {"message": "test"}}), (23, False))
         self.assertEqual(q.pilot_target({"head_commit": {"message": "test [opus #10]"}}),

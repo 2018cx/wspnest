@@ -103,7 +103,8 @@ no line numbers added). For MISSING use an empty quote. No markdown."""
     data = request("https://api.anthropic.com/v1/messages",
                    {"x-api-key": ENV["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01",
                     "Content-Type": "application/json"},
-                   {"model": ENV["JUDGE_MODEL"], "max_tokens": 8000,
+                   {"model": ENV["JUDGE_MODEL"], "max_tokens": 20000 if pilot else 6000,
+                    **({"output_config": {"effort": "low"}} if pilot else {}),
                     "system": prompt + "\nCriteria:\n" + json.dumps(rubric),
                     "messages": [{"role": "user", "content": evidence}]})
     answer = "".join(x["text"] for x in data["content"] if x["type"] == "text")
@@ -111,6 +112,9 @@ no line numbers added). For MISSING use an empty quote. No markdown."""
         raise ValueError("Incomplete model response")
     if pilot:
         # Abstain when a reported finding cannot be traced back to the supplied source.
+        answer = answer.strip()
+        if answer.startswith(("```json", "```\n")) and answer.endswith("```"):
+            answer = answer.split("\n", 1)[1][:-3]
         rows = json.loads(answer)
         for row in rows:
             excerpt = row["quote"]
@@ -288,6 +292,7 @@ def pilot_job(mode):
         results = judge(rubric, report["evidence"], pilot=True)
         counts = [sum(v == label for v, _ in results.values())
                   for label in ("PASS", "FAIL", "MISSING")]
+        print(f"Reviewed {report['task']}: {counts[0]} PASS / {counts[1]} FAIL / {counts[2]} MISSING")
         summary(f"### {report['task']} — {counts[0]} pass, {counts[1]} fail, {counts[2]} missing")
         summary("```text")
         for key in rubric:
