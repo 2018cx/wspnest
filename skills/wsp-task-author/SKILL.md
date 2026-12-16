@@ -36,4 +36,4 @@ Use this skill when you design and build a new task under `tasks/<task-id>/`.
 
 4. **Add unit tests and open a draft pull request:**
    - Add `tests/test_<task_id>.py` covering split disjointness, invariance, verifier edge cases, and canary hygiene without multi-GB downloads.
-   - Run `uv run wspnest lint` and `pytest -q tests/`, then open a draft pull request titled `task(<task-id>): <concise summary>` with `## Summary`, `## Source of inspiration`, and `## Scores`.
+   - Run `uv run wspnest lint`, `python3 ci_checks/task_quality.py --local <task-id>`, and `pytest -q tests/`, then open a draft pull request titled `task(<task-id>): <concise summary>` using `.github/pull_request_template.md` (`## Summary`, `## Task design & source of inspiration`, `## Reward & side-effect design`, `## Scores & validation`, and optional `## Known shortcuts & appeals`).
