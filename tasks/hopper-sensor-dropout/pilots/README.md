@@ -12,6 +12,9 @@ checkpoints 2-4 as three independent trials with the same setup. Each
 agent directly submitted `/app/submission/patch.json` using only the task
 inputs, with no verifier feedback. [native-results.json](native-results.json)
 records the scores and 16 held-out episode returns per checkpoint.
+See [native discovery costs](../PILOT_COSTS.md) for trial timings and tokens
+and [public replay](../README.md#public-replay-and-sensitivity) for the
+separate four-actor one-shot audit. All pilot scores use legacy return/4000.
 `native_solver.py` is the final patch-writing command extracted from the
 checkpoint-1 trajectory. Its assumptions do not apply to the other actors.
 
