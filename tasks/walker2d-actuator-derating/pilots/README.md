@@ -44,5 +44,5 @@ python -m wspnest generate walker2d-actuator-derating --opt limit=1 --out "$work
 harbor run -p "$work/tasks" -o "$work/jobs" -a oracle
 ```
 
-Harbor writes raw mean return and task score to each trial's
+Harbor writes raw mean return and legacy task score to each trial's
 `verifier/metrics.json`. Compare both with the actor-1 table in the task README.
