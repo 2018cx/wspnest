@@ -61,45 +61,70 @@ def test_auto_label_workflow_and_classifier():
     assert spec.loader is not None
     spec.loader.exec_module(mod)
 
-    # New task PR (adds tasks/<id>/task.yaml) -> new-task only (not docs or task-fix)
+    # Standard CPU write task with optional `--opt gpu=1` mention in runtime/generate.py must NOT trigger `gpu`
     assert mod.classify_pr_labels(
         [
             {"filename": "tasks/lora-merge-wsp/task.yaml", "status": "added"},
             {"filename": "tasks/lora-merge-wsp/generate.py", "status": "added"},
             {"filename": "tasks/lora-merge-wsp/README.md", "status": "added"},
+            {"filename": "QUALITY.md", "status": "modified"},
+            {"filename": "wspnest/__main__.py", "status": "modified"},
         ],
         title="task(lora-merge-wsp): closed-form LoRA merging",
         head_ref="task/lora-merge-wsp",
-    ) == ["new-task"]
+        task_cards={
+            "lora-merge-wsp": (
+                "id: lora-merge-wsp\nkind: write\nauto: false\n"
+                "runtime: >\n  Harbor, CPU only by default (or --opt gpu=1 for CUDA GPU evals), internet off.\n"
+                "metric:\n  bounded: true\n"
+            )
+        },
+        task_generators={
+            "lora-merge-wsp": (
+                "# Never set allow_internet = true\n"
+                "allow_internet = false\n"
+                "gpu_block = 'gpus = 1\\n' if use_gpu else ''\n"
+            )
+        },
+    ) == ["task", "task:write"]
 
-    # Fix to an existing task (modifies files under tasks/<id>/ without adding task.yaml) -> task-fix
+    # Unbounded + internet-enabled + explicit GPU + auto-WSP read task
     assert mod.classify_pr_labels(
         [
-            {"filename": "tasks/wsp-gym/generate.py", "status": "modified"},
-            {"filename": "tasks/wsp-gym/task.yaml", "status": "modified"},
+            {"filename": "tasks/open-rl-wsp/task.yaml", "status": "added"},
+            {"filename": "tasks/open-rl-wsp/generate.py", "status": "added"},
         ],
-        title="fix(wsp-gym): handle edge case in verifier",
-        head_ref="fix/wsp-gym-edge",
-    ) == ["task-fix"]
+        title="task(open-rl-wsp): open-ended auto-WSP reading",
+        head_ref="task/open-rl-wsp",
+        task_cards={
+            "open-rl-wsp": (
+                "id: open-rl-wsp\nkind: read\nauto: true\nallow_internet: true\ngpu: true\n"
+                "metric:\n  name: return\n  bounded: false\n"
+            )
+        },
+        task_generators={"open-rl-wsp": "gpus = 1\nallow_internet = true\n"},
+    ) == ["auto-wsp", "gpu", "internet", "task", "task:read", "unbounded"]
 
-    # CI PR -> ci
+    # Localize CPU-only task (no false GPU tag)
     assert mod.classify_pr_labels(
-        [{"filename": ".github/workflows/static-checks.yml", "status": "modified"}],
+        [{"filename": "tasks/ocr-ctc-wsp/task.yaml", "status": "added"}],
+        title="task(ocr-ctc-wsp): filter localization (CPU-only)",
+        head_ref="task/ocr-ctc-wsp",
+        task_cards={"ocr-ctc-wsp": "id: ocr-ctc-wsp\nkind: localize\nauto: false\nruntime: CPU-only container\n"},
+    ) == ["task", "task:localize"]
+
+    # Infra PR that also updates docs -> single `infra` tag (no duplicate `docs` noise)
+    assert mod.classify_pr_labels(
+        [
+            {"filename": ".github/workflows/static-checks.yml", "status": "modified"},
+            {"filename": "wspnest/__main__.py", "status": "modified"},
+            {"filename": "README.md", "status": "modified"},
+        ],
         title="ci(static-checks): speed up deps",
         head_ref="ci/static-checks",
-    ) == ["ci"]
+    ) == ["infra"]
 
-    # CLI / framework + docs PR -> docs + framework
-    assert mod.classify_pr_labels(
-        [
-            {"filename": "wspnest/__main__.py", "status": "modified"},
-            {"filename": "CONTRIBUTING.md", "status": "modified"},
-        ],
-        title="feat(cli): add wspnest lint",
-        head_ref="feat/uv-wspnest-cli",
-    ) == ["docs", "framework"]
-
-    # Temporary demo PR does not get tagged as new-task
+    # Temporary [DO NOT MERGE] demo PR -> infra only (never pollutes `task`)
     assert mod.classify_pr_labels(
         [
             {"filename": "tasks/ci-demo-wsp/task.yaml", "status": "added"},
@@ -107,7 +132,7 @@ def test_auto_label_workflow_and_classifier():
         ],
         title="[DO NOT MERGE] ci(demo): end-to-end verification",
         head_ref="demo/ci-e2e-walkthrough",
-    ) == ["ci", "demo"]
+    ) == ["infra"]
 
     # Pure docs PR -> docs
     assert mod.classify_pr_labels(

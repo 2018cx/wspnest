@@ -62,6 +62,16 @@ jobs:
               }
             }
 
+            async function fetchTextFile(owner, repo, path, ref) {
+              try {
+                const { data } = await github.rest.repos.getContent({ owner, repo, path, ref });
+                if (data && data.content) {
+                  return Buffer.from(data.content, 'base64').toString('utf8');
+                }
+              } catch (_) {}
+              return '';
+            }
+
             async function syncPr(pr, ensuredRef) {
               const files = await github.paginate(github.rest.pulls.listFiles, {
                 owner: context.repo.owner,
@@ -69,10 +79,31 @@ jobs:
                 pull_number: pr.number,
                 per_page: 100,
               });
+
+              // Read public task.yaml / generate.py as plain text from PR head (never executed).
+              const taskIds = new Set();
+              for (const f of files) {
+                const m = /^tasks\/(?!_)([a-z0-9][a-z0-9_-]*)\//.exec(f.filename || '');
+                if (m) taskIds.add(m[1]);
+              }
+              const headOwner = (pr.head && pr.head.repo && pr.head.repo.owner && pr.head.repo.owner.login) || context.repo.owner;
+              const headRepo = (pr.head && pr.head.repo && pr.head.repo.name) || context.repo.repo;
+              const headSha = pr.head && pr.head.sha;
+              const taskCards = {};
+              const taskGenerators = {};
+              if (headSha) {
+                for (const tid of taskIds) {
+                  taskCards[tid] = await fetchTextFile(headOwner, headRepo, `tasks/${tid}/task.yaml`, headSha);
+                  taskGenerators[tid] = await fetchTextFile(headOwner, headRepo, `tasks/${tid}/generate.py`, headSha);
+                }
+              }
+
               const input = JSON.stringify({
                 title: pr.title || '',
                 head_ref: (pr.head && pr.head.ref) || '',
                 files: files.map(f => ({ filename: f.filename, status: f.status })),
+                task_cards: taskCards,
+                task_generators: taskGenerators,
               });
               const out = JSON.parse(
                 execFileSync('python3', [classifierPath], { input, encoding: 'utf8' })
@@ -98,7 +129,6 @@ jobs:
                     labels: toAdd,
                   });
                 } catch (err) {
-                  // Fork PRs with read-only GITHUB_TOKEN cannot mutate labels; skip gracefully.
                   core.warning(`PR #${pr.number}: could not add labels (${err.status || err.message}).`);
                   return;
                 }
