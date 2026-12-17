@@ -37,16 +37,18 @@ class TaskQualityTests(unittest.TestCase):
         wf_path = ROOT / ".github" / "workflows" / "task-quality.yml"
         text = wf_path.read_text(encoding="utf-8")
         wf = yaml.safe_load(text)
-        self.assertIn("pull_request_target", wf[True])
+        self.assertIn("pull_request", wf[True])
+        self.assertNotIn("pull_request_target", wf[True])
         self.assertIn("workflow_dispatch", wf[True])
         self.assertIn("schedule", wf[True])
+        self.assertEqual(wf["jobs"]["review"]["permissions"]["pull-requests"], "write")
         self.assertIn("github.event.pull_request.draft == false", text)
         self.assertIn("startsWith(github.event.comment.body, '/appeal')", text)
         self.assertIn("startsWith(github.event.comment.body, '/waive')", text)
         self.assertIn("startsWith(github.event.comment.body, '/unwaive')", text)
         self.assertIn("WSPNEST_QUALITY_ENFORCE", text)
         self.assertIn("ref: ${{ github.event.repository.default_branch }}", text)
-        self.assertNotIn("github.event.pull_request.head", text)
+        self.assertNotIn("ref: ${{ github.event.pull_request.head", text)
         self.assertFalse((ROOT / ".github" / "workflows" / "rubric-pilot.yml").exists())
 
     def test_parse_and_verify_handles_fences_and_unverified_quotes_gracefully(self):

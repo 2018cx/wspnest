@@ -30,8 +30,9 @@ def test_review_approval_gate_workflow_valid():
 def test_auto_assign_workflow_valid():
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "auto-assign-reviewers.yml").read_text(encoding="utf-8"))
     on_block = wf.get("on") or wf.get(True)
-    # Must use pull_request_target so external fork PRs get write permissions and run without approval
-    pr_types = set(on_block["pull_request_target"]["types"])
+    # Uses pull_request (with same-repo guard) to avoid public-repo pull_request_target startup_failure
+    pr_types = set(on_block["pull_request"]["types"])
+    assert "pull_request_target" not in on_block
     assert {"opened", "ready_for_review", "reopened"} <= pr_types
     assert "workflow_dispatch" in on_block
     job = wf["jobs"]["assign-reviewers"]
