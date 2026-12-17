@@ -1,10 +1,9 @@
 name: Auto-Assign Reviewers
 
 on:
-  # pull_request_target runs with write permission on both internal and external fork PRs
-  # without requiring manual maintainer approval. We ONLY check out the trusted base branch
-  # and never execute PR head code.
-  pull_request_target:
+  # Use pull_request (with same-repo guard) instead of pull_request_target so public-repo
+  # restrictions never cause startup_failure. Fork PRs can be assigned via workflow_dispatch.
+  pull_request:
     types: [opened, ready_for_review, reopened]
   workflow_dispatch:
     inputs:
@@ -21,7 +20,10 @@ jobs:
   assign-reviewers:
     name: Request Reviewers on Ready PR
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.draft == false &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Checkout trusted base branch
         uses: actions/checkout@v4

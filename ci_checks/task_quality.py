@@ -1087,7 +1087,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # On synchronize pushes, skip re-running Anthropic if the new commit did not touch tasks/.
-    if event_name == "pull_request_target" and event.get("action") == "synchronize":
+    if event_name in ("pull_request", "pull_request_target") and event.get("action") == "synchronize":
         before = event.get("before")
         after = event.get("after")
         if before and after and before != after:
