@@ -30,4 +30,4 @@
 
 ## Known shortcuts & appeals (optional)
 
-<!-- Note any potential shortcuts or hackability checks you ran. If you disagree with a Pre-Trial Quality judge WARN or FAIL, write your rebuttal here (or comment `/appeal <criterion_id> <reason>` on the PR). -->
+<!-- Note any potential shortcuts or hackability checks you ran. If you disagree with a Task Quality Check WARN or FAIL, write your rebuttal here and comment `/review`, or comment `/appeal <criterion_id> <reason>` on the PR for a non-author maintainer waiver. -->

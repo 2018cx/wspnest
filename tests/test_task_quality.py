@@ -94,7 +94,7 @@ class TaskQualityTests(unittest.TestCase):
         self.assertEqual(tq.resolve_judge_model("opus"), "claude-opus-5-5")
         self.assertEqual(tq.resolve_judge_model("anthropic/claude-sonnet-5-5"), "claude-sonnet-5-5")
 
-    def test_render_review_comment_is_advisory_and_sanitizes_markdown(self):
+    def test_render_review_comment_is_blocking_by_default_and_sanitizes_markdown(self):
         reports = [{
             "task": "demo-task",
             "files": ["task.yaml", "generate.py"],
@@ -108,11 +108,23 @@ class TaskQualityTests(unittest.TestCase):
         self.assertEqual(totals, {"PASS": 1, "WAIVED": 0, "WARN": 1, "FAIL": 1})
         self.assertIn(tq.COMMENT_MARKER, md)
         self.assertIn("<!-- wspnest-sha:abcdef1 -->", md)
-        self.assertIn("(Advisory)", md)
+        self.assertIn("### Task Quality Check", md)
+        self.assertNotIn("(Advisory)", md)
         self.assertIn("(at)author / 'score'", md)
+        # Advisory mode opt-in still renders cleanly
+        md_adv, _ = tq.render_review_comment(reports, sha="abcdef1234567", model="claude-sonnet-5-5", enforce_mode="advisory")
+        self.assertIn("### Task Quality Check (Advisory)", md_adv)
+        # Default compute_status is blocking (failure on unwaived FAIL)
+        state, _ = tq.compute_status(totals)
+        self.assertEqual(state, "failure")
+        # Word-boundary truncation avoids mid-word chops
+        long_txt = "word " * 80
+        san = tq.sanitize_cell_text(long_txt, max_len=40)
+        self.assertTrue(san.endswith("..."))
+        self.assertLessEqual(len(san), 40)
         # Bot-embedded state decodes cleanly for matching SHA and rejects mismatched SHA.
-        state = tq.decode_review_state(md, "abcdef1234567")
-        self.assertIsNotNone(state)
+        state_obj = tq.decode_review_state(md, "abcdef1234567")
+        self.assertIsNotNone(state_obj)
         self.assertIsNone(tq.decode_review_state(md, "9999999abcdef"))
 
     def test_main_skips_draft_pr_without_calling_judge(self):
@@ -178,6 +190,9 @@ class TaskQualityTests(unittest.TestCase):
         snap = tq.build_local_snapshot("logit-lens-4way")
         self.assertIn("task.yaml", snap["files"])
         self.assertIn("Existing WSPNest Tasks & Open Task PRs", snap["evidence"])
+        self.assertIn("Computed Task Contract & Anchor Metrics", snap["evidence"])
+        self.assertIn("x_floor=", snap["evidence"])
+        self.assertIn("anchor_gap(x_ref-x_floor)=", snap["evidence"])
         self.assertIn("`wsp-gym`", snap["evidence"])
         self.assertEqual(tq.main(["--local", "logit-lens-4way", "--dry-run"]), 0)
 
