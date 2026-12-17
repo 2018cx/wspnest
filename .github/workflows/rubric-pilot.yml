@@ -1,0 +1,56 @@
+name: Rubric pilot
+run-name: Rubric pilot · ${{ github.event_name == 'push' && github.event.head_commit.message || format('PR {0} ({1})', inputs.pr, inputs.mode) }}
+on:
+  push:
+    branches: [emmy/task-quality-rubrics]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Task PR number
+        required: true
+        type: string
+        default: '23'
+      mode:
+        description: Preview inputs or review with Opus and comment on the task PR from main
+        type: choice
+        options: [preview, opus]
+        default: preview
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: rubric-pilot-${{ inputs.pr || github.run_id }}
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: >-
+      github.repository == 'WSPNest/wspnest' &&
+      (github.ref == 'refs/heads/emmy/task-quality-rubrics' ||
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test the rubric and pilot without secrets
+        run: python3 -I tests/test_task_quality.py -v
+      - name: Read the public task snapshot
+        id: snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I ci_checks/task_quality.py preview
+      - name: Review the snapshot with Opus 5.5
+        if: steps.snapshot.outputs.live == 'true'
+        env:
+          JUDGE_MODEL: claude-opus-5-5
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python3 -I ci_checks/task_quality.py pilot
+      - name: Publish advisory feedback on the reviewed PR
+        if: >-
+          steps.snapshot.outputs.live == 'true' &&
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I ci_checks/task_quality.py publish

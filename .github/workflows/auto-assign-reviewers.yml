@@ -1,0 +1,150 @@
+name: Auto-Assign Reviewers
+
+on:
+  # pull_request_target runs with write permission on both internal and external fork PRs
+  # without requiring manual maintainer approval. We ONLY check out the trusted base branch
+  # and never execute PR head code.
+  pull_request_target:
+    types: [opened, ready_for_review, reopened]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Optional PR number to assign reviewers to (leave empty for all open non-draft PRs)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  assign-reviewers:
+    name: Request Reviewers on Ready PR
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    steps:
+      - name: Checkout trusted base branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.ref || github.ref_name }}
+
+      - name: Request up to max_reviewers via round-robin
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+
+            // Parse max_reviewers and reviewers list from trusted base branch's .github/reviewers.yml
+            const raw = fs.readFileSync('.github/reviewers.yml', 'utf8');
+            let maxReviewers = 2;
+            const configured = [];
+            for (const line of raw.split('\n')) {
+              const stripped = line.replace(/#.*$/, '').trim();
+              const maxMatch = stripped.match(/^max_reviewers\s*:\s*(\d+)$/);
+              if (maxMatch) {
+                maxReviewers = Number(maxMatch[1]);
+                continue;
+              }
+              const itemMatch = stripped.match(/^-\s+([A-Za-z0-9-]+)$/);
+              if (itemMatch) configured.push(itemMatch[1]);
+            }
+
+            function rotate(list, offset) {
+              if (list.length === 0) return [];
+              const start = ((offset % list.length) + list.length) % list.length;
+              return list.slice(start).concat(list.slice(0, start));
+            }
+
+            async function assignForPr(pr) {
+              if (pr.draft) {
+                core.info(`Skipping draft PR #${pr.number}.`);
+                return;
+              }
+              const author = (pr.user && pr.user.login || '').toLowerCase();
+              const existing = new Set(
+                (pr.requested_reviewers || []).map(u => u.login.toLowerCase())
+              );
+              const { data: reviews } = await github.rest.pulls.listReviews({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              for (const rev of reviews) {
+                if (rev.user && rev.user.login) {
+                  const login = rev.user.login.toLowerCase();
+                  if (login !== author) existing.add(login);
+                }
+              }
+
+              const needed = Math.max(0, maxReviewers - existing.size);
+              if (needed === 0) {
+                core.info(`PR #${pr.number}: already has ${existing.size} reviewer(s) (cap ${maxReviewers}).`);
+                return;
+              }
+
+              const eligible = configured.filter(login => {
+                const low = login.toLowerCase();
+                return low !== author && !existing.has(low);
+              });
+              const candidates = rotate(eligible, pr.number);
+              const selected = candidates.slice(0, needed);
+
+              if (selected.length === 0) {
+                core.info(`PR #${pr.number}: no eligible reviewers available.`);
+                return;
+              }
+
+              try {
+                await github.rest.pulls.requestReviewers({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: pr.number,
+                  reviewers: selected,
+                });
+                core.info(`PR #${pr.number}: requested reviewers (cap ${maxReviewers}): ${selected.join(', ')}`);
+              } catch (err) {
+                // If one handle lacks repo access (422), try candidates one-by-one until `needed` are assigned.
+                core.warning(`PR #${pr.number}: batch request failed (${err.status || err.message}); retrying individually.`);
+                const added = [];
+                for (const login of candidates) {
+                  if (added.length >= needed) break;
+                  try {
+                    await github.rest.pulls.requestReviewers({
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      pull_number: pr.number,
+                      reviewers: [login],
+                    });
+                    added.push(login);
+                  } catch (innerErr) {
+                    core.warning(`PR #${pr.number}: skipped ${login} (${innerErr.status || innerErr.message})`);
+                  }
+                }
+                core.info(`PR #${pr.number}: requested reviewers: ${added.join(', ') || 'none'}`);
+              }
+            }
+
+            if (context.eventName === 'workflow_dispatch') {
+              const inputPr = '${{ github.event.inputs.pr_number }}'.trim();
+              if (inputPr) {
+                const { data: pr } = await github.rest.pulls.get({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: Number(inputPr),
+                });
+                await assignForPr(pr);
+              } else {
+                const { data: prs } = await github.rest.pulls.list({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  state: 'open',
+                  per_page: 100,
+                });
+                for (const pr of prs) {
+                  await assignForPr(pr);
+                }
+              }
+            } else {
+              await assignForPr(context.payload.pull_request);
+            }
