@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import unittest
 
-LIB = Path(__file__).resolve().parents[1] / "tasks/uav-pad-repair/lib"
+LIB = Path(__file__).resolve().parents[1] / "tasks/uav-pad-repair-sparse/lib"
 
 
 class UAVPadRepairTest(unittest.TestCase):

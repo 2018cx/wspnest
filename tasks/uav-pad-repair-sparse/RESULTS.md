@@ -26,7 +26,7 @@ From this directory (POSIX shell; use case 1, 2 or 3 and a fresh output director
 
 ```sh
 python dev.py 1 --export practice
-PYTHONPATH=../uav-pad-repair/lib python public_fit.py practice practice-patch.json
+PYTHONPATH=lib python public_fit.py practice practice-patch.json
 python dev.py 1 --patch practice-patch.json
 ```
 

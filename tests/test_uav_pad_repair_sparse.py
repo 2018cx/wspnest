@@ -19,7 +19,7 @@ class SparseTaskTest(unittest.TestCase):
         spec.loader.exec_module(cls.recipe)
         spec = importlib.util.spec_from_file_location("sparse_uav_quality", ROOT / "quality.py")
         cls.scorer = importlib.util.module_from_spec(spec)
-        sys.path[:0] = [str(ROOT), str(ROOT.parent / "uav-pad-repair/lib")]
+        sys.path[:0] = [str(ROOT), str(ROOT / "lib")]
         try:
             spec.loader.exec_module(cls.scorer)
             # Other task loaders may already have registered their own generate.py.
@@ -30,6 +30,14 @@ class SparseTaskTest(unittest.TestCase):
                 cls.dev = dev
         finally:
             del sys.path[:2]
+
+    def test_ci_limit(self):
+        with tempfile.TemporaryDirectory() as out:
+            self.assertEqual(self.recipe.generate(out, limit=2), 2)
+            self.assertEqual(sorted(p.name for p in Path(out).iterdir()),
+                             ["uav-pad-repair-sparse-01", "uav-pad-repair-sparse-02"])
+            with self.assertRaises(ValueError):
+                self.recipe.generate(out, limit=-1)
 
     def test_disjoint_cases_and_starts(self):
         ids, checkpoints, starts = set(), set(), set()
