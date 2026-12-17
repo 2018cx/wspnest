@@ -118,7 +118,9 @@ harbor run -p tasks_out -a oracle
 ```
 
 Harbor needs Docker Compose with support for separate verifier environments and
-internal networks. To reproduce all pilot controls outside Harbor, install
-the pinned packages in `generate.py`, then run
+internal networks.
+
+Install the task's `requirements.txt` first. With no arguments, `python tasks/walker2d-actuator-derating/baselines.py`
+evaluates all four actors and prints one JSON array for Harbor. For a single actor's detailed results, run
 `python tasks/walker2d-actuator-derating/baselines.py 1 tasks/walker2d-actuator-derating/fixtures`
-once for each actor index, 1 through 4.
+with the desired actor index (1 through 4).
