@@ -456,6 +456,9 @@ def test_official_config_yaml_matches_harbor_schema_and_is_wired_into_ci():
     assert "-a oracle -e docker -o .ci_harbor_jobs/oracle -k 1" in trials_text
     assert "--mode baselines" in trials_text
     assert "--search-dir .ci_harbor_jobs" in trials_text
+    assert "git fetch origin main --depth=1" not in trials_text
+    assert "pulls.listFiles" in trials_text
+    assert "refs/remotes/trusted/main" in trials_text
 
 
 def test_render_baselines_markdown_formats_json_and_cli_tables(tmp_path: Path):

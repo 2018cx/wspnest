@@ -34,8 +34,16 @@ def git_changed_files(base: str, head: str, cwd: Path | None = None) -> list[str
         cwd=str(cwd) if cwd else None,
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
+    if proc.returncode != 0:
+        proc = subprocess.run(
+            ["git", "diff", "--name-only", base, head],
+            cwd=str(cwd) if cwd else None,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
