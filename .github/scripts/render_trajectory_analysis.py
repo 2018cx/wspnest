@@ -273,13 +273,64 @@ def render_analysis_markdown(
     return "\n".join(lines)
 
 
+def load_analysis_from_search_dirs(search_dirs: list[Path]) -> dict[str, Any] | None:
+    """Locate job-level analysis.json or merge all per-trial analysis.json files across search dirs."""
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for root in search_dirs:
+        if not root.is_dir():
+            continue
+        for p in sorted(root.rglob("analysis.json")):
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                found.append(p)
+    if not found:
+        return None
+
+    # Sort shallowest first so job-level `<job_dir>/analysis.json` takes precedence when it has trials.
+    found.sort(key=lambda p: (len(p.parts), str(p)))
+    min_depth = len(found[0].parts)
+    shallow = [p for p in found if len(p.parts) == min_depth]
+    deeper = [p for p in found if len(p.parts) > min_depth]
+
+    job_summary = ""
+    cost_str = ""
+    if len(shallow) == 1:
+        top = parse_analysis_json(shallow[0])
+        if top:
+            job_summary = top.get("summary") or ""
+            cost_str = top.get("cost") or ""
+            if len(top.get("trials") or []) > 1 or not deeper:
+                return top
+
+    # Merge all per-trial analysis.json files so multi-episode runs show every trial cleanly.
+    merged_trials: list[dict[str, Any]] = []
+    target_files = deeper if deeper else shallow
+    for p in sorted(target_files, key=lambda x: str(x)):
+        item = parse_analysis_json(p)
+        if not item:
+            continue
+        if not cost_str and item.get("cost"):
+            cost_str = item["cost"]
+        item_trials = item.get("trials") or []
+        for t in item_trials:
+            t_copy = dict(t)
+            if t_copy.get("trial") in ("", "trial"):
+                t_copy["trial"] = p.parent.name
+            merged_trials.append(t_copy)
+    if merged_trials or job_summary:
+        return {"summary": job_summary, "cost": cost_str, "trials": merged_trials}
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Render Harbor trajectory analysis as a dedicated Markdown PR comment.")
     ap.add_argument("--task", required=True)
     ap.add_argument("--mode", default="eval", choices=["eval", "cheat"], help="Trial mode (eval or cheat).")
     ap.add_argument("--analysis-md", type=Path, default=None, help="Stdout captured from `harbor analyze`.")
     ap.add_argument("--analysis-json", type=Path, default=None, help="Optional path to `analysis.json`.")
-    ap.add_argument("--search-dir", type=Path, default=None, help="Optional directory to search for `analysis.json`.")
+    ap.add_argument("--search-dir", type=Path, action="append", default=[], help="Optional directory to search for `analysis.json` (repeatable).")
     ap.add_argument("--model", default="")
     ap.add_argument("--head-sha", default="")
     ap.add_argument("--allow-internet", action="store_true", help="Flag that the agent container ran with allow_internet = true.")
@@ -293,17 +344,14 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     parsed: dict[str, Any] | None = None
-    json_path = args.analysis_json
-    if json_path is None and args.search_dir and args.search_dir.is_dir():
-        found = sorted(args.search_dir.rglob("analysis.json"))
-        if found:
-            json_path = found[-1]
-    if json_path and json_path.is_file():
-        parsed = parse_analysis_json(json_path)
+    if args.analysis_json and args.analysis_json.is_file():
+        parsed = parse_analysis_json(args.analysis_json)
+    elif args.search_dir:
+        parsed = load_analysis_from_search_dirs(args.search_dir)
 
-    # Prefer CLI parser if JSON didn't yield structured checks or was absent
-    if parsed is None or not parsed.get("trials"):
-        cli_parsed = parse_harbor_cli_text(raw_text)
+    # Prefer CLI parser if JSON didn't yield structured checks or captured fewer trials than CLI output
+    cli_parsed = parse_harbor_cli_text(raw_text)
+    if parsed is None or not parsed.get("trials") or len(cli_parsed.get("trials") or []) > len(parsed.get("trials") or []):
         if cli_parsed.get("trials") or cli_parsed.get("summary"):
             if parsed and parsed.get("cost") and not cli_parsed.get("cost"):
                 cli_parsed["cost"] = parsed["cost"]

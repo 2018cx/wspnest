@@ -1,4 +1,4 @@
-# WSPNest Pre-Trial Task Quality Rubric (advisory qualitative review).
+# WSPNest Task Quality Check Rubric (blocking gate with /appeal and non-author /waive).
 #
 # Runs on ready-for-review task PRs using a read-only snapshot of the PR body,
 # task.yaml, instruction.md, generate.py, verifier/score.py, and optional REVIEW.md.
@@ -55,9 +55,9 @@ guidance = "FAIL if visible calibration samples overlap with held-out evaluation
 
 [[criteria]]
 id = "baselines_and_headroom"
-question = "Are the weak/random and strong baselines fair, non-strawman, and leaving real headroom?"
-evidence = "Inspect task.yaml baselines, lib/baselines.py (if present), and the PR Scores table."
-guidance = "FAIL if a write or localize task lacks a random-edit or floor control (x_floor), if the strong baseline (x_ref) is an obvious strawman, if uses_gradients is omitted or conflated, or if the task is already trivially saturated with no headroom. Do NOT require an extra non-LLM classical baseline separate from x_floor and x_ref. WARN if baseline code is missing from the snapshot."
+question = "Are the weak/random and strong baselines fair, non-strawman, and leaving Contract v0.6 headroom?"
+evidence = "Inspect the Computed Task Contract & Anchor Metrics block, task.yaml baselines, quality.json, lib/baselines.py (if present), and the PR Scores table."
+guidance = "Cite exact x_floor, x_ref, x_bound, and anchor_gap (x_ref - x_floor) from the Computed Task Contract & Anchor Metrics block. FAIL if a write or localize task lacks a random-edit or floor control (x_floor), if anchor_gap <= 0, if the strong baseline (x_ref) is an obvious strawman, if uses_gradients is omitted or conflated, or if bounded headroom H = x_bound - max(x_ref, frontier_mean) is trivially saturated (for example, H < 0.10 * (x_bound - x_floor) or a one-line solve reaches near-ceiling reward). Do NOT require an extra non-LLM classical baseline separate from x_floor and x_ref. WARN if baseline code is missing from the snapshot."
 
 [[criteria]]
 id = "side_effects_and_shortcuts"
